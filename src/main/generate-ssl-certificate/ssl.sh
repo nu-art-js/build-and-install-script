@@ -11,12 +11,6 @@
 ##
 ## @return: null
 ssl.setup() {
-  local current_user="${USER:-$(whoami)}"
-  if [[ "$current_user" == "jenkins" ]]; then
-    log.info "Skipping SSL certificate setup (running as Jenkins user in CI/CD environment)"
-    return 0
-  fi
-
   local CERT_NAME="${1:-localhost}"
   local DAYS="${2:-365}"
   local KEYCHAIN_TYPE="${3:-system}"
@@ -69,24 +63,28 @@ ssl.setup() {
   if ssl.debounce_setup "$SYNC_FILE" "$FORCE_FLAG"; then
     # Step 1: Ensure certificate exists, matches config, and is not expired
     log.info "Step 1: Ensuring certificate exists and matches config..."
-    ssl.ensure_cert "$KEY_PATH" "$CERT_PATH" "$CONFIG_DAYS" "$CONFIG_CN" "${CONFIG_SAN[@]}"
+    ssl.ensure_cert "$KEY_PATH" "$CERT_PATH" "$CONFIG_DAYS" "$CONFIG_CN" "$KEYCHAIN_TYPE" "${CONFIG_SAN[@]}"
 
-    # Step 2: Add to keychain if not present
-    log.info "Step 2: Checking if certificate is in keychain..."
-    if ssl.is_cert_in_keychain "$CERT_PATH" "$KEYCHAIN_TYPE"; then
-      log.debug "Certificate is already in keychain"
-    else
-      log.info "Certificate not in keychain, adding..."
-      ssl.add_cert_to_keychain "$CERT_PATH" "$KEYCHAIN_TYPE"
-    fi
+    if [[ "$(uname -s)" == "Darwin" ]]; then
+      # Step 2: Add to keychain if not present
+      log.info "Step 2: Checking if certificate is in keychain..."
+      if ssl.is_cert_in_keychain "$CERT_PATH" "$KEYCHAIN_TYPE"; then
+        log.debug "Certificate is already in keychain"
+      else
+        log.info "Certificate not in keychain, adding..."
+        ssl.add_cert_to_keychain "$CERT_PATH" "$KEYCHAIN_TYPE"
+      fi
 
-    # Step 3: Trust certificate if not trusted
-    log.info "Step 3: Ensuring certificate is trusted..."
-    if ssl.is_cert_trusted "$CERT_PATH" "$KEYCHAIN_TYPE"; then
-      log.debug "Certificate is already trusted"
+      # Step 3: Trust certificate if not trusted
+      log.info "Step 3: Ensuring certificate is trusted..."
+      if ssl.is_cert_trusted "$CERT_PATH" "$KEYCHAIN_TYPE"; then
+        log.debug "Certificate is already trusted"
+      else
+        log.info "Certificate not trusted, trusting..."
+        ssl.trust_cert "$CERT_PATH" "$KEYCHAIN_TYPE"
+      fi
     else
-      log.info "Certificate not trusted, trusting..."
-      ssl.trust_cert "$CERT_PATH" "$KEYCHAIN_TYPE"
+      log.info "Skipping keychain trust (not macOS). Cert files are enough for CI."
     fi
 
     date +%s > "$SYNC_FILE"
